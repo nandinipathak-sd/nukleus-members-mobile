@@ -100,12 +100,13 @@ export function choices(v:unknown){
   }).filter(x=>x.code && x.label)
 }
 export function categoryProblems(source:unknown,category:string){
-  const entries=Array.isArray(source)?source:row(source)[category]
+  const grouped=!Array.isArray(source)
+  const entries=grouped?row(source)[category]:source
   if(!Array.isArray(entries))return []
   return choices(entries.filter(item=>{
     const owner=row(item).category
-    const code=text(owner,row(owner).code)
-    return !code || code===category
+    const id=row(item).categoryId ?? row(owner).id ?? row(owner).code ?? owner
+    return id==null ? grouped : String(id)===category
   }))
 }
 export const ticketRows=(v:unknown)=>list(v,'tickets').map(item=>{

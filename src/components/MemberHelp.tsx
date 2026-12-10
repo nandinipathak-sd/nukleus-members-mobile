@@ -41,16 +41,16 @@ function Input({label,value,change,multi=false}:{label:string;value:string;chang
   return <View style={s.field}><Text style={s.label}>{label}</Text><TextInput accessibilityLabel={label} value={value} onChangeText={change} multiline={multi} maxLength={multi?2000:140} style={[s.input,multi && s.multiline]}/></View>;
 }
 type Scope=Record<string,string>;
-function CentreDropdown({items,value,change,disabled=false}:{items:ReturnType<typeof centres>;value:string;change:(code:string)=>void;disabled?:boolean}){
+function TicketDropdown({items,value,change,disabled=false,label='Centre'}:{label?:string;items:ReturnType<typeof centres>;value:string;change:(code:string)=>void;disabled?:boolean}){
   const [expanded,setExpanded]=useState(false);
   const selected=items.find(item=>item.code===value);
-  return <View style={s.field}><Text style={s.label}>Centre</Text>
-    <Pressable accessibilityRole="button" accessibilityLabel={'Centre: '+(selected?.label || 'Select centre')}
+  return <View style={s.field}><Text style={s.label}>{label}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={label+': '+(selected?.label || 'Choose '+label.toLowerCase())}
       accessibilityState={{expanded,disabled:disabled || !items.length}} disabled={disabled || !items.length}
       style={s.select} onPress={()=>setExpanded(!expanded)}>
-      <Text style={s.choice}>{selected?.label || (items.length?'Select centre':'No centres available')}</Text><Text>{expanded?'▴':'▾'}</Text>
+      <Text style={s.choice}>{selected?.label || ('Choose '+label.toLowerCase())}</Text><Text>{expanded?'▴':'▾'}</Text>
     </Pressable>
-    {expanded && items.map(item=><Pressable key={item.code} accessibilityRole="button" accessibilityState={{selected:item.code===value}}
+    {expanded && !disabled && items.map(item=><Pressable key={item.code} accessibilityRole="button" accessibilityState={{selected:item.code===value}}
       style={s.select} onPress={()=>{setExpanded(false);change(item.code);}}>
       <Text style={s.choice}>{item.label}</Text>{item.code===value && <Text>✓</Text>}
     </Pressable>)}
@@ -75,7 +75,7 @@ function Form({scope,pickCentre,onError,close,created,chooseCentre}:{scope:Scope
     finally{uploadLock.current=false;setSending(false);}
   }
   const opts=useHelpRead(pickCentre?'':'/ticket-options?'+new URLSearchParams(scope),options,onError);
-  const [desc,setDesc]=useState(''),[sticker,setSticker]=useState(''),[place,setPlace]=useState('');
+  const [sticker,setSticker]=useState(''),[place,setPlace]=useState('');
   const [usingSticker,setUsingSticker]=useState(false);
   const lookup=useHelpRead(place?'/places/'+encodeURIComponent(place):'',row,onError);
   const allowed=choices(lookup.data?.problems);
@@ -84,11 +84,12 @@ function Form({scope,pickCentre,onError,close,created,chooseCentre}:{scope:Scope
     return (nested.length?nested:categoryProblems(opts.data?.types,c.code)).map(p=>({...p,category:c.code}));
   }).filter(p=>!allowed.length || allowed.some(a=>a.code===p.code));
   const [pickedCategory,setPickedCategory]=useState('')
-  const general=available.filter(p=>p.label.trim().toLowerCase()==='other')
-  const categories=(opts.data?.categories || []).filter(c=>general.some(p=>p.category===c.code))
-  const chooseCategory=!usingSticker && categories.length>1
-  const selected=(chooseCategory?general.find(p=>p.category===pickedCategory):general[0]) ?? (allowed.length===1?available[0]:undefined)
-  const category=!usingSticker?selected?.category:undefined
+  const [pickedType,setPickedType]=useState('')
+  const categories=opts.data?.categories ?? []
+  const category=categories.find(c=>c.code===pickedCategory)
+  const issues=available.filter(p=>p.category===category?.code)
+  const selected=issues.find(p=>p.code===pickedType)
+  function selectCategory(code:string){setPickedCategory(code);setPickedType('')}
   const write=useTicketWrite(onError);
   const [submittedScope,setSubmittedScope]=useState('');
   const scopeKey=JSON.stringify(scope);
@@ -103,13 +104,15 @@ function Form({scope,pickCentre,onError,close,created,chooseCentre}:{scope:Scope
     {sending?<Text>Sending photos…</Text>:<><Text accessibilityRole="alert">{photos.length===1?'1 photo was not sent':photos.length+' photos were not sent'}. {failure}</Text>
     {!expired && <Action label="Try again" onPress={()=>void upload(saved)}/>}<Action label="View requests" onPress={()=>created(saved.ref,saved.already)}/></>}</MemberSheet>;
   return <MemberSheet title="Raise a ticket" onClose={()=>{if(!write.busy)close();}}>
-    {canPickCentre ? (locations.data ? <CentreDropdown items={locations.data} value={scope.centre || ''} disabled={write.busy} change={code=>{
-      if(code!==scope.centre){setSticker('');setPlace('');chooseCentre(code);}
+    {canPickCentre ? (locations.data ? <TicketDropdown items={locations.data} value={scope.centre || ''} disabled={write.busy} change={code=>{
+      if(code!==scope.centre){setSticker('');setPlace('');selectCategory('');chooseCentre(code);}
     }}/> : <Feedback {...locations}/>) : null}
     {!needsCentre && !opts.data && <Feedback {...opts}/>}
-    <Input label="Tell us what is wrong" value={desc} change={setDesc} multi/>
+    {!!opts.data && !needsCentre && <>
+      <TicketDropdown label="Category" items={categories} value={pickedCategory} disabled={write.busy} change={selectCategory}/>
+      <TicketDropdown key={pickedCategory} label="Ticket issue type" items={issues} value={selected?.code ?? ''} disabled={write.busy || !category} change={setPickedType}/>
+    </>}
     <TicketPhotos photos={photos} change={setPhotos} busy={preparing} setBusy={setPreparing} disabled={write.busy}/>
-    {chooseCategory && <View style={s.field}><Text style={s.label}>Category</Text>{categories.map(c=><Action key={c.code} label={c.label} secondary={pickedCategory!==c.code} disabled={write.busy} onPress={()=>setPickedCategory(c.code)}/>)}</View>}
     <Pressable accessibilityRole="checkbox" accessibilityState={{checked:usingSticker}} disabled={write.busy} onPress={()=>{setUsingSticker(!usingSticker);setPlace('');setSticker('');}}>
       <Text style={s.label}>{usingSticker?'☑':'☐'} Scan a place sticker (optional)</Text>
     </Pressable>
@@ -119,13 +122,13 @@ function Form({scope,pickCentre,onError,close,created,chooseCentre}:{scope:Scope
       {!!sticker && !stickerValid && <Text>Use letters, numbers, dots, underscores or hyphens for the sticker code.</Text>}
       {!!place && (lookup.data?<><Text style={s.title}>{text(lookup.data.name,lookup.data.label,place)}</Text>
         {Array.isArray(lookup.data.problems) && lookup.data.problems.filter(p=>row(p).alreadyOpen || row(p).alreadyReported).map((p,i)=><Text key={i} style={s.note}>{text(row(p).name,row(p).label,row(p).code)} · Already reported</Text>)}</>:<Feedback {...lookup}/>)}</>}
-      {!!opts.data && !chooseCategory && !selected && <Text accessibilityRole="alert">{place?'No general request type for this sticker. Uncheck the sticker to continue.':'No general request type is configured at this centre.'}</Text>}
+      {!!opts.data && category && !issues.length && <Text accessibilityRole="alert">{'No issue types are available for this category. Choose another category or contact reception.'}</Text>}
       {!!write.error && submittedScope===scopeKey && <Text accessibilityRole="alert">{write.error}</Text>}
-      {!write.forbidden && opts.code!=='FORBIDDEN' && <Action label={write.busy?'Sending…':'Send request'} disabled={preparing || needsCentre || !selected || write.busy || !desc.trim() || (usingSticker && (!place || !lookup.data))} onPress={()=>{
+      {!write.forbidden && opts.code!=='FORBIDDEN' && <Action label={write.busy?'Sending…':'Send request'} disabled={preparing || needsCentre || !selected || write.busy || (usingSticker && (!place || !lookup.data))} onPress={()=>{
         if(!selected)return;
         setSubmittedScope(scopeKey);
-        const note=desc.trim();
-        void write.send('/tickets',{...scope,description:note,note,type:selected.code,...(selected.numericId && {typeId:selected.numericId}),...(category && {category,categoryId:category}),...(place && {placeCode:place})},v=>{
+        const note=selected.label;
+        void write.send('/tickets',{...scope,description:note,note,type:selected.numericId ? selected.label : selected.code,...(selected.numericId && {typeId:selected.numericId}),...(category && {category:category.label,categoryId:category.code}),...(place && {placeCode:place})},v=>{
         const ref=text(row(v).ref);if(!ref)throw new Error('The centre did not return a ticket reference. Check your requests.');const already=row(v).alreadyOpen===true;
         if(!photos.length){created(ref,already);return;}
         const ticket={ref,already,key:randomUUID(),until:Date.now()+1800000};
@@ -281,7 +284,7 @@ export default function MemberHelp({account,onError,initialRef,clearRef,refreshV
   if(!form && !confirmation && !primaryRead.data && !primaryRead.error)return <ScreenLoader label="Loading your requests"/>;
   return <View style={s.detailPage}><View style={s.headRow}><Text accessibilityRole="header" style={[s.heading,s.copy]}>Your requests</Text><Pressable accessibilityRole="button" accessibilityLabel={dark?'Use light mode':'Use dark mode'} style={s.back} onPress={()=>setDark(!dark)}><Text style={s.title}>{dark?'☀':'☾'}</Text></Pressable></View>
     {!!result.data?.some(t=>/waiting (for|on) (you|member)|awaiting member/i.test(ticketStatus(t))) && <Text style={s.banner}>A request is waiting for your reply.</Text>}
-    {(account.kind!=='company' || result.code==='CENTRE_NEEDED') && (places.data?<CentreDropdown items={places.data} value={centre} change={selectCentre}/>:<Feedback {...places}/>)}
+    {(account.kind!=='company' || result.code==='CENTRE_NEEDED') && (places.data?<TicketDropdown items={places.data} value={centre} change={selectCentre}/>:<Feedback {...places}/>)}
     {confirmation && <View style={s.summary}><Text accessibilityRole="alert" selectable style={s.title}>
       {confirmation.alreadyOpen ? 'Already reported' : 'Request raised'} · {confirmation.ref}</Text>
       <Action label="View request" secondary onPress={()=>open(confirmation.ref)}/></View>}
